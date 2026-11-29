@@ -55,7 +55,7 @@
 
 /* 1 = the controller picks the interval.
  * 0 = fixed interval of BASELINE_INTERVAL_MS (for measuring P_idle and E_event). */
-#define PID_ENABLED 0
+#define PID_ENABLED 1
 #define BASELINE_INTERVAL_MS 500
 
 /* Number of SHT40 readings averaged per event. More readings give smoother data and
@@ -112,19 +112,21 @@
  * 		-> / 4 is like critically damped
  * 		-> P is like damping and I is like the spring
  * 
- * The values below assume E_event = 20 uJ, an estimate until it is measured:
- *   Kp = 1 / (20e-6 * 100) = 500;  Ki = 20e-6 * 500^2 / 4 = 1.25, rounded to 1.0.
+ * Measured Nov 28 drain runs (TEG off, 4.5 -> 4.0 V; 30 s vs 500 ms intervals):
+ *   E_event = 14.4 uJ (13-15 uJ between run halves), P_idle = 47 uW.
+ *   Kp = 1 / (14.4e-6 * 100) = 694, rounded to 700;
+ *   Ki = 14.4e-6 * 700^2 / 4 = 1.76, rounded to 1.75.  (Was 500 / 1.0 for a 20 uJ guess.)
  * 
  * Keep Kd = 0 at first: the energy slope is noisy. */
-#define PID_KP 500.0
-#define PID_KI 1.0
+#define PID_KP 700.0
+#define PID_KI 1.75
 #define PID_KD 0.0
 
 /* The rate used when the error is zero and the integral is empty: one event every 2 s. 
 * rate = RATE_BIAS_HZ + P + I + D, so if PID adds to 0, this is the rate the system runs on
 * ideally this is the erngy-neutral rate after experiments
 */
-#define RATE_BIAS_HZ 0.5
+#define RATE_BIAS_HZ 1.5 //before: 0.5
 
 /* Fastest and slowest allowed cycle, in seconds. One cycle spends about 0.25 s
  * measuring, so 0.5 s is close to the fastest this firmware can run. */
