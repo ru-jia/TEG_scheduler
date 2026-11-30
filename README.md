@@ -1,11 +1,20 @@
-# TEG scheduler
+# TEG fan temperature controller
 
-XIAO nRF52840 firmware on nRF Connect SDK 3.3.4 / Zephyr. Reads D0 VOUT and D1 VSTORE,
-ADS1115 VIN, and SHT40 temperature/humidity; sends CSV over USB and BLE.
-USB readings and phone BLE notifications work. Energy-aware scheduling is
-pending, and direct TEG/LTC power could not start XIAO.
+The XIAO nRF52840 runs the November 22 sensor firmware from `6f3b332`
+(nRF Connect SDK 3.3.4 / Zephyr). It reads the SHT40 and sends temperatures
+over BLE about every five seconds. The XIAO ESP32C3 runs the temperature PID
+and drives the fan through the Adafruit 5648 MOSFET driver.
 
-## Wiring
+Follow the [wiring and bench test plan](FAN_BENCH.md) to convert the
+November 24 harvester-powered build. The ESP32 sketch
+[`TEG_Fan_Receiver.ino`](esp32/TEG_Fan_Receiver/TEG_Fan_Receiver.ino)
+ships with GPIO output disabled so you can check BLE and the computed fan
+commands before applying fan power.
+
+The interval-control experiment and its unresolved VSTORE issue are saved
+on the [energy PID archive branch](https://github.com/ru-jia/TEG_scheduler/tree/archive/energy-pid-2026-11-29).
+
+## Sensor wiring reference
 
 Use USB power for XIAO and share ground with LTC and both sensors.
 
@@ -105,10 +114,10 @@ Advertising restarts on disconnect; reconnection still needs testing.
 Run in this directory from an nRF Connect SDK 3.3.4 terminal:
 
 ```sh
-west build -b xiao_ble/nrf52840 -d build-adc --sysbuild .
+west build -b xiao_ble/nrf52840 -d build-fan-sensor --sysbuild .
 ```
 
-Double-press RESET; copy `build-adc/TEG_scheduler/zephyr/zephyr.uf2`
+Double-press RESET; copy `build-fan-sensor/TEG_scheduler/zephyr/zephyr.uf2`
 to the XIAO bootloader drive. Firmware runs automatically after flashing.
 
 ## Files
@@ -120,19 +129,4 @@ to the XIAO bootloader drive. Firmware runs automatically after flashing.
 | `prj.conf` | Zephyr features |
 | `boards/xiao_ble_nrf52840.overlay` | ADC pin, gain, resolution |
 | `CMakeLists.txt` | Build definition |
-
-## Reflection on power integration
-
-I compared TEG configurations, tested an LTC3108 boost circuit and charging of
-a 0.1 F capacitor, and built a USB-powered XIAO node that reads voltage,
-temperature and humidity and sends data to a phone over BLE.
-
-When I used the TEG and LTC to power XIAO directly, the board did not start.
-Even with hot and cold surfaces at 66.6°C and 41.7°C, the output dropped from
-5.07 V without XIAO to about 1.05 V with it connected. Reaching 5 V without
-a load was not enough to run the node.
-
-Personal environmental sensing remains the goal. I am now considering a
-battery-powered node with TEG harvesting to reduce battery use. The next
-question is whether the harvested energy can measurably extend battery life,
-and how transmission frequency can balance responsiveness and energy use.
+| `esp32/TEG_Fan_Receiver/TEG_Fan_Receiver.ino` | BLE receiver, temperature PID and fan PWM |
