@@ -122,7 +122,7 @@
 #define PID_KI 1.75
 #define PID_KD 0.0
 
-/* The rate used when the error is zero and the integral is empty: one event every 2 s. 
+/* The rate used when the error is zero and the integral is empty: one event every 2 s(0.5Hz) 0.67s (1.5Hz). 
 * rate = RATE_BIAS_HZ + P + I + D, so if PID adds to 0, this is the rate the system runs on
 * ideally this is the erngy-neutral rate after experiments
 */
