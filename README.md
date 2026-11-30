@@ -8,8 +8,9 @@ and drives the fan through the Adafruit 5648 MOSFET driver.
 Follow the [breadboard wiring plan](FAN_BENCH.md) for the
 USB-powered SHT40 and hot-plate setup. The ESP32 sketch
 [`TEG_Fan_Receiver.ino`](esp32/TEG_Fan_Receiver/TEG_Fan_Receiver.ino)
-ships with GPIO output disabled so you can check BLE and the computed fan
-commands before applying fan power.
+boots with the fan off. A serial start command begins a timed trial after
+valid BLE temperature arrives. The controller holds a 32 °C target by
+varying full-speed on-time in 30-second windows.
 
 The interval-control experiment and its unresolved VSTORE issue are saved
 on the [energy PID archive branch](https://github.com/ru-jia/TEG_scheduler/tree/archive/energy-pid-2026-11-29).
@@ -74,4 +75,22 @@ to the XIAO bootloader drive. Firmware runs automatically after flashing.
 | `prj.conf` | Zephyr features |
 | `boards/xiao_ble_nrf52840.overlay` | ADC pin, gain, resolution |
 | `CMakeLists.txt` | Build definition |
-| `esp32/TEG_Fan_Receiver/TEG_Fan_Receiver.ino` | BLE receiver, temperature PID and fan PWM |
+| `esp32/TEG_Fan_Receiver/TEG_Fan_Receiver.ino` | BLE receiver and time-proportioned fan PI controller |
+| `tools/fan_trial.py` | ESP32 profile builder and experiment recorder |
+
+## Fan gain trials
+
+Run `python3 tools/fan_trial.py build` to build the P-only baseline and
+the PI combinations of Kp 6, 8 or 10 with Ki 0.04, 0.08 or 0.10. Each
+image is under `build-fan-trials/<profile>`. Flash the selected folder
+using Arduino CLI's `upload --input-dir` with FQBN
+`esp32:esp32:XIAO_ESP32C3:CDCOnBoot=default`.
+
+With the operator's permission for an individual run, use
+`python3 tools/fan_trial.py run <profile> --esp <port> --nrf <port> --output <folder>`.
+The recorder verifies the flashed profile, waits for a stable fan-off
+baseline and starts one eight-minute run. Each timestamped result folder
+contains a temperature trace, controller windows, one-minute summaries,
+response metrics, and the settings and end reason. A run stops on stale
+or invalid temperature, loss of BLE, the serial stop command, or the time
+limit. The firmware requires another start command after any stop.
