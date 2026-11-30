@@ -5,7 +5,7 @@ The XIAO nRF52840 runs the November 22 sensor firmware from `6f3b332`
 over BLE about every five seconds. The XIAO ESP32C3 runs the temperature PID
 and drives the fan through the Adafruit 5648 MOSFET driver.
 
-Follow the [wiring and bench test plan](FAN_BENCH.md) for the
+Follow the [breadboard wiring plan](FAN_BENCH.md) for the
 USB-powered SHT40 and hot-plate setup. The ESP32 sketch
 [`TEG_Fan_Receiver.ino`](esp32/TEG_Fan_Receiver/TEG_Fan_Receiver.ino)
 ships with GPIO output disabled so you can check BLE and the computed fan

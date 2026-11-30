@@ -1,104 +1,59 @@
-# Fan temperature control bench plan
+# TEG fan control build
 
-Laptop USB powers the XIAO nRF52840, and its 3.3 V pin powers the SHT40.
-The ESP32C3 receives temperature over BLE and drives the fan through the
-MOSFET board. The hot plate supplies the heat for the experiment.
+## 1. Wiring
 
-Use two 30-row breadboards. Place each with row 1 on the left. Use the
-`a–e` half for all connections below. On each board, holes `a` through
-`e` of a single numbered row share a strip. Leave the long power rails
-unused. The modules sit off-board and connect to the strips with jumpers.
+Use two 30-row breadboards with **row 1 at left** and **row 30 at right**.
+From top to bottom, use the same orientation as the November 24 build
+(**T−, T+, j–f, center gap, e–a, B−, B+**). All connections below use
+the `a–e` strips. Leave the long rails unused and keep all modules off-board.
 
-## Board 1 — nRF52840 and SHT40
+**FM** means female at the module's male header and male at the breadboard.
+Connect the two XIAOs to the laptop with separate USB data cables. Leave
+the breadboards unconnected to each other.
 
-Unplug USB and fan power before rewiring. If dismantling the previous circuit,
-disconnect the TEG and discharge its storage capacitor through a resistor
-before removing it. Remove the ADS1115, LTC3108, capacitor and voltage dividers
-from this setup. Leave nRF D0 and D1 unconnected.
+### Board 1 · nRF52840 and SHT40
 
-| Net | XIAO nRF52840 jumper | SHT40 jumper |
-| --- | --- | --- |
-| 3.3 V | `3V3` → `5a` | `VIN` → `5e` |
-| Ground | `GND` → `8a` | `GND` → `8e` |
-| SDA | `D4 / SDA` → `12a` | `SDA` → `12e` |
-| SCL | `D5 / SCL` → `16a` | `SCL` → `16e` |
+| Section | Component pin or starting point | Board hole or destination | Connection | Color |
+| --- | --- | --- | --- | --- |
+| 3.3 V · row 5 | XIAO nRF52840 `3V3` | `5a` | FM jumper | Red |
+| 3.3 V · row 5 | SHT40 `VIN` | `5e` | FM jumper | Red |
+| Ground · row 8 | XIAO nRF52840 `GND` | `8a` | FM jumper | Black |
+| Ground · row 8 | SHT40 `GND` | `8e` | FM jumper | Black |
+| SDA · row 12 | XIAO nRF52840 D4 / `SDA` | `12a` | FM jumper | Blue |
+| SDA · row 12 | SHT40 `SDA` | `12e` | FM jumper | Blue |
+| SCL · row 16 | XIAO nRF52840 D5 / `SCL` | `16a` | FM jumper | Green |
+| SCL · row 16 | SHT40 `SCL` | `16e` | FM jumper | Green |
+| USB | XIAO nRF52840 USB-C | Laptop | USB data cable | Any |
 
-Connect the nRF USB-C to the laptop with a data-capable cable. Measure
-about 3.3 V at `5c` with the black probe at `8c`.
-[SHT40 breakout pinout](https://learn.adafruit.com/adafruit-sht40-temperature-humidity-sensor/pinouts)
+### Board 2 · ESP32C3, MOSFET driver and fan
 
-The November 22 nRF firmware still emits its 15-field CSV. The ADS1115
-read can fail and D0/D1 can float while the SHT40 still reports normally.
-For this build, check `temperature_C` and `sht_status`. The ESP controls
-the fan from those two fields and ignores the voltage channels.
+| Section | Component pin or starting point | Board hole or destination | Connection | Color |
+| --- | --- | --- | --- | --- |
+| PWM · row 9 | XIAO ESP32C3 D2 / GPIO4 | `9a` | FM jumper | Yellow |
+| PWM · row 9 | Adafruit 5648 header `In` | `9c` | FM jumper | Yellow |
+| Ground · row 12 | XIAO ESP32C3 `GND` | `12a` | FM jumper | Black |
+| Ground · row 12 | Adafruit 5648 header `GND` | `12c` | FM jumper | Black |
+| Ground · row 12 | Regulated 5 V supply `−` | `12b` | Supply lead with a male pin at the breadboard | Black |
+| Pull-down | 10 kΩ resistor | `9e ↔ 12e` | Direct resistor leads | — |
+| Fan supply · row 15 | Regulated 5 V supply `+` | `15a` | Supply lead with a male pin at the breadboard | Red |
+| Fan supply · row 15 | Adafruit 5648 header `V+` | `15c` | FM jumper | Red |
+| Fan output | Fan positive lead | Adafruit 5648 spring terminal `+` | Existing stripped fan wire | Red |
+| Fan output | Fan negative lead | Adafruit 5648 switched spring terminal `−` | Existing stripped fan wire | Black |
+| USB | XIAO ESP32C3 USB-C | Laptop | USB data cable | Any |
 
-## Board 2 — ESP32C3 and fan driver
+Use the 5648 header pins labeled `In`, `V+` and `GND`. Leave the header
+`Out` pin free.
 
-| From | To |
-| --- | --- |
-| ESP32C3 D2 / GPIO4 | `9a`, with MOSFET driver `In` at `9c` |
-| ESP32C3 GND | `12a`, with driver `GND` at `12c` |
-| 10 kΩ pull-down | `9e ↔ 12e` |
-| Regulated 5 V bench supply | Supply + to driver `V+`, supply 0 V to `12b` |
-| Fan red and black leads | Red to driver spring terminal `+`, black to switched spring terminal `−` |
+## 2. Multimeter probe points
 
-Leave the driver's header `Out` free. Connect the ESP to USB for logs.
-Use only one source on driver `V+`. The November 22 build also used
-ESP USB-derived 5 V at `V+`. If using that wiring, remove the separate
-5 V supply and watch for voltage sag or ESP resets at fan startup. Both
-boards can use laptop USB. The ESP32 and MOSFET driver share a ground.
-BLE carries the temperature between the two setups. Leave the breadboards
-unconnected. The fan is rated 5 V, 0.2 A. The driver provides the flyback
-diode for switching the two-wire fan supply.
-[Fan specifications](https://www.adafruit.com/product/6103) · [Driver pinout](https://learn.adafruit.com/adafruit-mosfet-driver/pinouts) · [Driver schematic](https://learn.adafruit.com/adafruit-mosfet-driver/downloads)
+| Board | Check | Red probe | Black probe | Expected |
+| --- | --- | --- | --- | --- |
+| 1 | SHT40 supply | `5c` | `8c` | About 3.3 V with the nRF on USB |
+| 2 | Fan supply | `15d` | `12d` | About 5 V with the bench supply on |
+| 2 | PWM pull-down | `9d` | `12d` | About 10 kΩ with power off and the ESP32 and driver jumpers removed from row 9 |
 
-## Hot plate and sensor placement
+## 3. Placement
 
-Mount the SHT40 on a clip or stand in the warm air just above or beside
-the plate, with the fan blowing across the sensor. Keep the sensor port
-open and the breakout, jumper wires and any tape off the hot surface.
-Start at a low, steady plate setting. The controlled variable is the air
-temperature at the SHT40. Directly taping the breakout to the plate would
-couple it to the plate temperature and could leave the fan with too little
-influence on the reading. [Sensirion temperature sensor design guide](https://sensirion.com/media/documents/FC5BED84/662A065D/Sensirion_Temperature_Sensors_Design_Guide_V1.pdf)
-
-## Flash and test
-
-1. With fan power disconnected, verify the sensor's 3.3 V strip and flash the
-   November 22 nRF image once if the energy PID is currently installed.
-   In the `TEG_scheduler` checkout, use
-   `build-fan-sensor/TEG_scheduler/zephyr/zephyr.uf2`.
-   Verify USB CSV at about one second per row with a plausible room
-   temperature and `sht_status = 0`. An ADS read error and arbitrary D0/D1
-   readings are expected because those inputs are unused.
-2. Upload the receiver sketch with Arduino ESP32 core 4.0.0,
-   **XIAO_ESP32C3**, and **USB CDC On Boot** enabled. Use the 115200 monitor.
-   Disconnect phone BLE clients so the ESP can subscribe. With
-   `enableFanOutput = false`, verify `RX` and `PID` rows arrive about every
-   five seconds and agree with the nRF temperature. Warm and cool the sensor
-   through 27 °C. A positive error requests more cooling. Check zero duty on
-   disconnect and 15 seconds without fresh temperature. Reconnect and check
-   that the next valid row starts with a cleared integral.
-3. With motor power still disconnected, set `enableFanOutput = true`,
-   upload, and scope Board 2 `9d` (GPIO4) against `12d` (ground). Verify it
-   idles low and the first
-   request from off gives 500 ms at full duty before PWM. Then connect fan
-   power and verify startup and sustained rotation. The initial 1 kHz frequency,
-   50% minimum running duty and 500 ms kick are provisional. If the motor
-   stalls at partial duty, bring the minimum to 100% for full-speed on/off
-   commissioning. Characterize the usable duty range before reducing it.
-   The fan has no tach lead, so the logs report duty and temperature.
-4. For a closed-loop run, fix the hot plate setting, sensor height and fan
-   position. Measure settled temperatures with the fan off and fully on. Choose a
-   setpoint between them for that heat input. If the two temperatures are
-   nearly the same, reposition the sensor or fan before tuning. Start with
-   the sketch's PI settings and keep `kd = 0` until the proportional and integral response
-   is repeatable. Log the response to a repeatable heat change. Record steady
-   error, settling time, peak temperature and time at saturated duty.
-
-The provisional settings are 27 °C, 20 %/°C proportional gain and
-0.2 %/(°C·s) integral gain. The sketch implements a derivative term on measured
-temperature with a configurable gain. It uses elapsed BLE receive time for
-integration and differentiation. `PID` logs the temperature, target, error,
-three contributions and requested duty. `PWM` logs changes in drive duty after
-startup boost and minimum-duty handling, with an output-mode label.
+Clip the SHT40 in the warm air just above or beside the hot plate. Aim the
+fan across the sensor. Keep the sensor opening clear and the breakout,
+wires and tape off the hot surface.
