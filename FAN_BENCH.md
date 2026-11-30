@@ -66,7 +66,8 @@ influence on the reading. [Sensirion temperature sensor design guide](https://se
 
 1. With fan power disconnected, verify the sensor's 3.3 V strip and flash the
    November 22 nRF image once if the energy PID is currently installed.
-   The [build instructions](README.md#build-and-flash) give the UF2 path.
+   In the `TEG_scheduler` checkout, use
+   `build-fan-sensor/TEG_scheduler/zephyr/zephyr.uf2`.
    Verify USB CSV at about one second per row with a plausible room
    temperature and `sht_status = 0`. An ADS read error and arbitrary D0/D1
    readings are expected because those inputs are unused.
