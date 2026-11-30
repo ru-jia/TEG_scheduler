@@ -4,38 +4,42 @@ Laptop USB powers the XIAO nRF52840, and its 3.3 V pin powers the SHT40.
 The ESP32C3 receives temperature over BLE and drives the fan through the
 MOSFET board. The hot plate supplies the heat for the experiment.
 
-## Sensor wiring
+Use two 30-row breadboards. Place each with row 1 on the left. Use the
+`a–e` half for all connections below. On each board, holes `a` through
+`e` of a single numbered row share a strip. Leave the long power rails
+unused. The modules sit off-board and connect to the strips with jumpers.
+
+## Board 1 — nRF52840 and SHT40
 
 Unplug USB and fan power before rewiring. If dismantling the previous circuit,
 disconnect the TEG and discharge its storage capacitor through a resistor
 before removing it. Remove the ADS1115, LTC3108, capacitor and voltage dividers
 from this setup. Leave nRF D0 and D1 unconnected.
 
-| XIAO nRF52840 | Connection |
-| --- | --- |
-| USB-C | Laptop, with a data-capable USB cable |
-| 3V3 | SHT40 breakout `VIN` |
-| GND | SHT40 `GND` |
-| D4 / SDA | SHT40 `SDA` |
-| D5 / SCL | SHT40 `SCL` |
+| Net | XIAO nRF52840 jumper | SHT40 jumper |
+| --- | --- | --- |
+| 3.3 V | `3V3` → `5a` | `VIN` → `5e` |
+| Ground | `GND` → `8a` | `GND` → `8e` |
+| SDA | `D4 / SDA` → `12a` | `SDA` → `12e` |
+| SCL | `D5 / SCL` → `16a` | `SCL` → `16e` |
 
-These four wires can run directly between the boards. If using the existing
-breadboard, leave only the nRF and SHT40 leads on the SDA/SCL strips and
-feed SHT40 VIN and GND from the nRF rails. [SHT40 breakout pinout](https://learn.adafruit.com/adafruit-sht40-temperature-humidity-sensor/pinouts)
+Connect the nRF USB-C to the laptop with a data-capable cable. Measure
+about 3.3 V at `5c` with the black probe at `8c`.
+[SHT40 breakout pinout](https://learn.adafruit.com/adafruit-sht40-temperature-humidity-sensor/pinouts)
 
 The November 22 nRF firmware still emits its 15-field CSV. The ADS1115
 read can fail and D0/D1 can float while the SHT40 still reports normally.
 For this build, check `temperature_C` and `sht_status`. The ESP controls
 the fan from those two fields and ignores the voltage channels.
 
-## Fan wiring
+## Board 2 — ESP32C3 and fan driver
 
 | From | To |
 | --- | --- |
-| ESP32C3 D2 / GPIO4 | `59a`, with MOSFET driver `In` at `59c` |
-| ESP32C3 GND | `62a`, with driver `GND` at `62c` |
-| 10 kΩ pull-down | `59e ↔ 62e` |
-| Regulated 5 V bench supply | Supply + to driver `V+`, supply 0 V to `62b` |
+| ESP32C3 D2 / GPIO4 | `9a`, with MOSFET driver `In` at `9c` |
+| ESP32C3 GND | `12a`, with driver `GND` at `12c` |
+| 10 kΩ pull-down | `9e ↔ 12e` |
+| Regulated 5 V bench supply | Supply + to driver `V+`, supply 0 V to `12b` |
 | Fan red and black leads | Red to driver spring terminal `+`, black to switched spring terminal `−` |
 
 Leave the driver's header `Out` free. Connect the ESP to USB for logs.
@@ -43,8 +47,8 @@ Use only one source on driver `V+`. The November 22 build also used
 ESP USB-derived 5 V at `V+`. If using that wiring, remove the separate
 5 V supply and watch for voltage sag or ESP resets at fan startup. Both
 boards can use laptop USB. The ESP32 and MOSFET driver share a ground.
-BLE carries the temperature between boards, so no ground jumper is needed
-between them. The fan is rated 5 V, 0.2 A. The driver provides the flyback
+BLE carries the temperature between the two setups. Leave the breadboards
+unconnected. The fan is rated 5 V, 0.2 A. The driver provides the flyback
 diode for switching the two-wire fan supply.
 [Fan specifications](https://www.adafruit.com/product/6103) · [Driver pinout](https://learn.adafruit.com/adafruit-mosfet-driver/pinouts) · [Driver schematic](https://learn.adafruit.com/adafruit-mosfet-driver/downloads)
 
@@ -60,7 +64,7 @@ influence on the reading. [Sensirion temperature sensor design guide](https://se
 
 ## Flash and test
 
-1. With fan power disconnected, verify the sensor rail and flash the
+1. With fan power disconnected, verify the sensor's 3.3 V strip and flash the
    November 22 nRF image once if the energy PID is currently installed.
    The [build instructions](README.md#build-and-flash) give the UF2 path.
    Verify USB CSV at about one second per row with a plausible room
@@ -75,7 +79,8 @@ influence on the reading. [Sensirion temperature sensor design guide](https://se
    disconnect and 15 seconds without fresh temperature. Reconnect and check
    that the next valid row starts with a cleared integral.
 3. With motor power still disconnected, set `enableFanOutput = true`,
-   upload, and scope GPIO4 against row 62. Verify it idles low and the first
+   upload, and scope Board 2 `9d` (GPIO4) against `12d` (ground). Verify it
+   idles low and the first
    request from off gives 500 ms at full duty before PWM. Then connect fan
    power and verify startup and sustained rotation. The initial 1 kHz frequency,
    50% minimum running duty and 500 ms kick are provisional. If the motor
