@@ -94,3 +94,44 @@ contains a temperature trace, controller windows, one-minute summaries,
 response metrics, and the settings and end reason. A run stops on stale
 or invalid temperature, loss of BLE, the serial stop command, or the time
 limit. The firmware requires another start command after any stop.
+
+For the 12-minute P-only comparison, build `p12_kp02 p12_kp04 p12_kp08`
+with `tools/fan_trial.py build`. With the operator's approval for all
+three trials, run `tools/fan_trial.py sweep --esp <port> --nrf <port>
+--output <new-folder>` using the same build directory. The sweep flashes
+each profile, requires four stable 30-second fan-off windows within
+41.1 ± 0.2 °C, and records every gain for 12 active minutes. Its
+`window_summary.csv` reports complete controller windows for rescoring.
+The firmware also stops if the host stops sending keepalives.
+
+## Open-loop fan baseline
+
+The [FanBaseline sketch](esp32/FanBaseline/FanBaseline.ino) drives the fan
+at 0%, 100%, or 50% duty. It starts at 0% and also turns the fan off if the
+recorder loses contact. The [baseline recorder](tools/record_baseline.py)
+uses the existing nRF USB temperature stream and records the original
+sensor uptime alongside host elapsed time and ESP32 command acknowledgements.
+
+The recorder measures the fan-off baseline, runs the fan at 100%, then
+waits with the fan off until the reading stabilizes within 0.2 °C of the
+first baseline. It starts the 50% phase from that recovered condition.
+Each powered phase lasts at least five minutes and times out at eight
+minutes. The stability check compares the means of three consecutive
+20-second blocks and requires a spread of at most 0.2 °C. A sensor timestamp
+gap or reset aborts the run and is preserved in the trace.
+
+Compile and upload the sketch with Arduino CLI using the same board
+configuration as the gain trials. With operator permission for the
+sequence, run `python3 tools/record_baseline.py --sensor <nRF-port>
+--fan <ESP32-port> --plate <setting> --notes <setup> --output <new-folder>`.
+The output folder contains the combined trace, both raw serial logs, and a
+run summary with phase durations and stabilized temperatures.
+
+Add `--windowed` to run the 32 °C holding-duty experiment. The ESP32
+switches the fan at full power for the requested fraction of each
+30-second window and prints a timestamp at each transition. Before each
+trial the recorder requires four complete fan-off windows within
+40.9–41.3 °C, with a spread of at most 0.2 °C. It starts at 25%,
+finds settings on either side of 32 °C, and measures the interpolated
+holding command in its own trial. Each powered trial lasts five to
+twelve minutes. The recorder excludes unsettled trials from interpolation.

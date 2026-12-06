@@ -12,6 +12,9 @@ import subprocess
 import time
 
 PROFILES = {"p_kp08": (8, 0.0)}
+P_SWEEP = ("p12_kp02", "p12_kp04", "p12_kp08")
+PROFILES.update({name: (gain, 0.0) for name, gain in zip(P_SWEEP, (2, 4, 8))})
+SWEEP_RUN_SECONDS = 720
 PROFILES.update({
     f"pi_kp{kp:02d}_ki{round(ki * 100):03d}": (kp, ki)
     for kp in (6, 8, 10)
@@ -30,8 +33,11 @@ def build(args):
     shutil.copyfile(ROOT / "esp32" / sketch.name / f"{sketch.name}.ino", sketch / f"{sketch.name}.ino")
     for name in args.profiles or PROFILES:
         kp, ki = PROFILES[name]
+        sweep_config = (f"#define FAN_RUN_MS {SWEEP_RUN_SECONDS * 1000}\n"
+                        "#define FAN_HOST_KEEPALIVE_MS 6000\n") if name in P_SWEEP else ""
         (sketch / "FanTrialConfig.h").write_text(
             f'#define FAN_TRIAL "{name}"\n#define FAN_KP {kp}.0\n#define FAN_KI {ki}\n'
+            + sweep_config
         )
         print(f"Building {name} (Kp={kp}, Ki={ki})", flush=True)
         subprocess.run([
@@ -65,7 +71,7 @@ def write_minutes(path, data, target):
                              f"{statistics.mean(commands):.3f}" if commands else ""])
 
 
-def write_metrics(folder, initial, target, reason):
+def write_metrics(folder, initial, target, reason, sweep=False):
     with (folder / "trace.csv").open() as trace:
         active = [(float(row["seconds_from_start"]), float(row["temperature_C"]))
                   for row in csv.DictReader(trace)
@@ -76,7 +82,7 @@ def write_metrics(folder, initial, target, reason):
     # A window counts as complete when the ESP reports the start of the next one.
     boundaries = [float(row["seconds_from_start"]) for row in commands]
     if reason == "completed":
-        boundaries.append(480.0)
+        boundaries.append(float(SWEEP_RUN_SECONDS if sweep else 480))
     windows = []
     for a, b in zip(boundaries, boundaries[1:]):
         values = [value for t, value in active if a <= t < b]
@@ -97,9 +103,17 @@ def write_metrics(folder, initial, target, reason):
     if reason == "completed" and len(windows) == 16:
         score["settled_s"] = next((t for i, (t, _) in enumerate(windows[:-2])
                                   if all(abs(temp - target) <= 0.5 for _, temp in windows[i:])), None)
+    if sweep and reason == "completed" and len(windows) == len(commands) == 24:
+        score["settled_s"] = next((boundaries[i] for i in range(21)
+                                  if all(abs(temp - target) <= 0.5 for _, temp in windows[i:])), None)
     if reason == "completed":
-        tail = [temp for t, temp in active if t >= 360]
-        if len(tail) >= 90:
+        tail = [temp for t, temp in active if t >= (540 if sweep else 360)]
+        if sweep and len(tail) >= 140:
+            score["final_3min_signed_error_C"] = statistics.mean(tail) - target
+            score["final_3min_raw_ripple_C"] = max(tail) - min(tail)
+            settled = score.get("settled_s")
+            score["settled_followup_s"] = SWEEP_RUN_SECONDS - settled if settled is not None else None
+        if not sweep and len(tail) >= 90:
             score["final_2min_signed_error_C"] = statistics.mean(tail) - target
             score["final_2min_raw_ripple_C"] = max(tail) - min(tail)
             prior_minute = [temp for t, temp in active if 360 <= t < 420]
@@ -108,6 +122,14 @@ def write_metrics(folder, initial, target, reason):
                 score["final_minute_drift_C"] = statistics.mean(final_minute) - statistics.mean(prior_minute)
     score["windows_at_0pct"] = sum(float(row["command_pct"]) == 0 for row in commands)
     score["windows_at_100pct"] = sum(float(row["command_pct"]) == 100 for row in commands)
+    if sweep:
+        with (folder / "window_summary.csv").open("x", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["window", "start_s", "end_s", "samples", "mean_temperature_C"])
+            for number, (a, b) in enumerate(zip(boundaries, boundaries[1:]), 1):
+                values = [value for t, value in active if a <= t < b]
+                writer.writerow([number, f"{a:.3f}", f"{b:.3f}", len(values),
+                                 f"{statistics.mean(values):.3f}" if values else ""])
     with (folder / "metrics.csv").open("x", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["metric", "value"])
@@ -117,6 +139,7 @@ def write_metrics(folder, initial, target, reason):
 
 def capture(args):
     import serial
+    from record_baseline import BASELINE_TOLERANCE_C, complete_window_means
 
     stamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
     folder = args.output / f"{stamp}_{args.profile}"
@@ -127,6 +150,9 @@ def capture(args):
     reason = "capture_interrupted"
     start = None
     initial = None
+    sweep = args.profile in P_SWEEP
+    run_seconds = SWEEP_RUN_SECONDS if sweep else 480
+    accept_current_start = getattr(args, "accept_current_start", False)
     with (
         serial.Serial(args.esp, 115200, timeout=0.2, write_timeout=1) as esp,
         serial.Serial(args.nrf, 115200, timeout=0.2) as nrf,
@@ -144,6 +170,8 @@ def capture(args):
         config = None
         latest_ble = None
         baseline = deque()
+        previous_uptime = None
+        last_valid_nrf = None
 
         def read_esp():
             nonlocal config, latest_ble, reason, start
@@ -173,6 +201,7 @@ def capture(args):
                 print(line, flush=True)
 
         def read_nrf(phase):
+            nonlocal previous_uptime, last_valid_nrf
             line = nrf.readline().decode(errors="replace").strip()
             reading = sample(line)
             if reading is None:
@@ -186,9 +215,15 @@ def capture(args):
                 target, state["window"], state["command"], state["fan"],
             ])
             trace.flush()
+            if sweep:
+                if previous_uptime is not None and not 0 < uptime - previous_uptime <= 1.5:
+                    raise RuntimeError(f"nRF timestamp discontinuity at {uptime:.3f} s")
+                previous_uptime = uptime
+                if status == 0 and math.isfinite(temperature):
+                    last_valid_nrf = now
             if status == 0 and math.isfinite(temperature) and phase == "baseline":
                 baseline.append((now, temperature))
-                while len(baseline) > 1 and baseline[1][0] <= now - 60:
+                while len(baseline) > 1 and baseline[1][0] <= now - (155 if sweep else 60):
                     baseline.popleft()
             elif status == 0 and math.isfinite(temperature) and phase == "active" and elapsed is not None:
                 values, commands = minute_data.setdefault(int(elapsed // 60) + 1, ([], []))
@@ -202,15 +237,41 @@ def capture(args):
             while config is None and time.monotonic() < limit:
                 read_esp()
             if config != [args.profile, *(f"{v:.3f}" for v in PROFILES[args.profile]), "0",
-                          "32.00", "25.0", "30000", "480000"]:
+                          "32.00", "25.0", "30000", str(run_seconds * 1000)]:
                 raise RuntimeError(f"ESP32 profile verification failed: {config!r}")
             print(f"CONFIG {' '.join(config)}", flush=True)
+            nrf.reset_input_buffer()
+            baseline_started = time.monotonic()
+            last_valid_nrf = baseline_started
+            next_report = baseline_started + 60
             reason = "baseline_timeout"
             limit = time.monotonic() + args.baseline_timeout
             while time.monotonic() < limit:
                 read_esp()
                 read_nrf("baseline")
                 now = time.monotonic()
+                if sweep:
+                    if now - last_valid_nrf > 5:
+                        raise RuntimeError("No valid SHT40 USB reading for five seconds")
+                    windows = complete_window_means(
+                        [(at - baseline_started, temp) for at, temp in baseline], now - baseline_started)
+                    if now >= next_report:
+                        latest = baseline[-1][1] if baseline else float("nan")
+                        print(f"BASELINE waiting: latest {latest:.2f} C, windows {windows}", flush=True)
+                        next_report += 60
+                    if accept_current_start and now - baseline_started >= 30 and latest_ble and now - latest_ble < 8:
+                        samples = [temp for at, temp in baseline if now - at < 30]
+                        if len(samples) >= 26:
+                            initial = statistics.mean(samples)
+                            print(f"BASELINE operator accepted {initial:.2f} C, last 30 seconds", flush=True)
+                            break
+                    if (windows and max(windows) - min(windows) <= 0.2
+                            and all(abs(temp - args.baseline_c) <= BASELINE_TOLERANCE_C + 1e-9 for temp in windows)
+                            and latest_ble and now - latest_ble < 8):
+                        initial = statistics.mean(windows)
+                        print(f"BASELINE qualified at {initial:.2f} C, windows {windows}", flush=True)
+                        break
+                    continue
                 if not baseline or now - baseline[0][0] < 60 or len(baseline) < 45:
                     continue
                 early = [v for t, v in baseline if t < now - 45]
@@ -236,7 +297,14 @@ def capture(args):
             else:
                 raise RuntimeError("ESP32 did not confirm start")
             reason = "capture_interrupted"
-            while reason == "capture_interrupted" and time.monotonic() - start <= 490:
+            next_keepalive = start
+            while reason == "capture_interrupted" and time.monotonic() - start <= run_seconds + 10:
+                now = time.monotonic()
+                if sweep and now >= next_keepalive:
+                    if now - last_valid_nrf > 5:
+                        raise RuntimeError("No valid SHT40 USB reading for five seconds")
+                    esp.write(b"K")
+                    next_keepalive = now + 1
                 read_esp()
                 read_nrf("active" if reason == "capture_interrupted" else "after")
             if reason == "capture_interrupted":
@@ -257,11 +325,14 @@ def capture(args):
             trace.flush()
             controller.flush()
             write_minutes(folder / "minute_summary.csv", minute_data, target)
-            write_metrics(folder, initial, target, reason)
+            write_metrics(folder, initial, target, reason, sweep=sweep)
             with (folder / "run.txt").open("x") as metadata:
                 kp, ki = PROFILES[args.profile]
                 metadata.write(f"Profile: {args.profile}\nKp: {kp}\nKi: {ki}\nKd: 0\n"
-                               f"Setpoint °C: {target}\nWindow s: 30\nBias %: 25\n"
+                               f"Setpoint °C: {target}\nWindow s: 30\nBias %: 25\nRun s: {run_seconds}\n"
+                               f"Fan-off reference °C: {args.baseline_c if sweep else 'legacy stability gate'}\n"
+                               f"Start rule: {'operator accepted current 30-second baseline' if accept_current_start else 'standard baseline gate'}\n"
+                               f"Initial fan-off mean °C: {initial}\n"
                                f"Capture: {stamp}\nEnd reason: {reason}\n")
     if reason != "completed":
         raise SystemExit(f"Run ended early: {reason}. Partial records are in {folder}.")
@@ -280,12 +351,39 @@ def main():
     run.add_argument("--nrf", required=True)
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--baseline-timeout", type=float, default=480)
+    run.add_argument("--baseline-c", type=float, default=41.1)
+    run.add_argument("--accept-current-start", action="store_true",
+                     help="Use a measured 30-second baseline for an operator-approved P profile exception")
+    sweep = sub.add_parser("sweep", help="Flash and run each authorized 12-minute P profile")
+    sweep.add_argument("--esp", required=True)
+    sweep.add_argument("--nrf", required=True)
+    sweep.add_argument("--output", type=Path, required=True)
+    sweep.add_argument("--baseline-timeout", type=float, default=1500)
+    sweep.add_argument("--baseline-c", type=float, default=41.1)
+    sweep.add_argument("--cli", type=Path, default=DEFAULT_CLI)
+    sweep.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
     args = parser.parse_args()
+    if args.action != "build" and not math.isfinite(args.baseline_c):
+        parser.error("--baseline-c must be finite")
+    if args.action == "run" and args.accept_current_start and args.profile not in P_SWEEP:
+        parser.error("--accept-current-start is only supported by the 12-minute P profiles")
     if args.action == "build":
         unknown = set(args.profiles) - PROFILES.keys()
         if unknown:
             parser.error(f"unknown profiles: {', '.join(sorted(unknown))}")
         build(args)
+    elif args.action == "sweep":
+        for profile in P_SWEEP:
+            if not (args.build_dir / profile / "TEG_Fan_Receiver.ino.bin").is_file():
+                parser.error(f"Build {profile} before running the sweep")
+        args.output.mkdir()
+        for profile in P_SWEEP:
+            subprocess.run([str(args.cli), "upload", "--fqbn", FQBN, "--port", args.esp,
+                            "--input-dir", str(args.build_dir / profile),
+                            str(args.build_dir / "work" / "TEG_Fan_Receiver")], check=True)
+            time.sleep(2)
+            args.profile = profile
+            capture(args)
     else:
         capture(args)
 

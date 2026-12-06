@@ -19,6 +19,12 @@
 #ifndef FAN_KI
 #define FAN_KI 0.08
 #endif
+#ifndef FAN_RUN_MS
+#define FAN_RUN_MS 480000
+#endif
+#ifndef FAN_HOST_KEEPALIVE_MS
+#define FAN_HOST_KEEPALIVE_MS 0
+#endif
 
 namespace {
 const BLEUUID serviceUuid("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
@@ -30,7 +36,8 @@ constexpr double biasPct = 25.0;
 constexpr double kp = FAN_KP;
 constexpr double ki = FAN_KI;
 constexpr uint32_t windowMs = 30000;
-constexpr uint32_t runMs = 8 * 60 * 1000;
+constexpr uint32_t runMs = FAN_RUN_MS;
+constexpr uint32_t hostKeepaliveMs = FAN_HOST_KEEPALIVE_MS;
 constexpr uint32_t staleAfterMs = 15000;
 constexpr size_t minWindowSamples = 3;
 
@@ -47,6 +54,7 @@ double lastTemperatureC = 0.0;
 bool running = false;
 bool fanOn = false;
 uint32_t runStartedAt = 0;
+uint32_t lastHostCommandAt = 0;
 uint32_t windowStartedAt = 0;
 unsigned windowNumber = 0;
 uint32_t fanOnMs = 0;
@@ -108,6 +116,10 @@ void serviceFan(uint32_t now) {
     finishRun("stale_temperature", now);
     return;
   }
+  if (hostKeepaliveMs && now - lastHostCommandAt >= hostKeepaliveMs) {
+    finishRun("host_timeout", now);
+    return;
+  }
   if (now - runStartedAt >= runMs) {
     finishRun("completed", now);
     return;
@@ -133,6 +145,8 @@ void serviceSerial(uint32_t now) {
                     static_cast<unsigned long>(windowMs), static_cast<unsigned long>(runMs));
     } else if (command == 'S') {
       finishRun("operator_stop", now);
+    } else if (command == 'K' && running) {
+      lastHostCommandAt = now;
     } else if (command == 'F' && !running) {
       if (!client || !client.isConnected() || !temperatureFresh(now)) {
         Serial.println("REJECT,no_fresh_temperature");
@@ -141,6 +155,7 @@ void serviceSerial(uint32_t now) {
       integralPct = 0.0;
       windowNumber = 0;
       runStartedAt = now;
+      lastHostCommandAt = now;
       running = true;
       Serial.printf("START,%lu,%s\n", static_cast<unsigned long>(now), FAN_TRIAL);
       beginWindow(now, lastTemperatureC, 0.0, 0);
