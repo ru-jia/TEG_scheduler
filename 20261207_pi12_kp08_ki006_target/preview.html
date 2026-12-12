@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fan temperature control</title>
+  <link rel="stylesheet" href="/preview.css">
+  <script src="/preview.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-heading">
+      <div>
+        <h1>Fan temperature control</h1>
+        <p id="status-detail">Waiting for the recorder to create a CSV.</p>
+      </div>
+      <div class="run-control">
+        <label for="run">Run</label>
+        <select id="run"><option value="">Follow newest run</option></select>
+      </div>
+    </header>
+
+    <section class="readouts" aria-label="Current readings">
+      <div><span>SHT40 temperature</span><strong id="temperature">—</strong></div>
+      <div><span>Target</span><strong id="target">—</strong></div>
+      <div><span>Commanded fan duty</span><strong id="duty">—</strong><small id="duty-detail">30-second control windows</small></div>
+      <div><span>Trial elapsed</span><strong id="elapsed">—</strong><small id="started-at">Waiting for trial start</small></div>
+    </section>
+
+    <div class="timeline-grid">
+      <section class="panel plot-panel">
+        <div class="panel-heading">
+          <h2>Temperature <small>°C</small></h2>
+          <div class="legend"><span class="raw">SHT40 readings</span><span class="feedback">30 s mean used by PI</span><span class="prediction">Thermal model</span><span class="target">Target</span></div>
+        </div>
+        <canvas id="temperature-chart" role="img" aria-label="Chart of measured temperature, controller average, and target over time"></canvas>
+        <p id="prediction-detail" class="model-detail">Thermal prediction begins when the fan trial starts.</p>
+      </section>
+
+      <section class="panel plot-panel">
+        <div class="panel-heading">
+          <h2>Fan duty <small>%</small></h2>
+          <div class="legend"><span class="duty">Commanded each window</span></div>
+        </div>
+        <canvas id="duty-chart" role="img" aria-label="Chart of commanded fan duty over time"></canvas>
+      </section>
+    </div>
+    <p class="axis-caption timeline-caption" id="axis-caption">Seconds before trial start</p>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>Performance review</h2>
+        <span id="metrics-status" class="run-name">Waiting for the trial</span>
+      </div>
+      <dl class="metrics-grid">
+        <div><dt>Settling time <small>±0.3 °C</small></dt><dd id="metric-settling">—</dd><small id="metric-settling-note">Requires four consecutive 30-second windows.</small></div>
+        <div><dt>10–90% cooldown</dt><dd id="metric-cooldown">—</dd><small id="metric-cooldown-note">First crossings in the raw readings.</small></div>
+        <div><dt>Mean signed error</dt><dd id="metric-error">—</dd><small>Temperature minus target, after minute 2.</small></div>
+        <div><dt>Mean absolute error</dt><dd id="metric-mae">—</dd><small>Average distance from target, after minute 2.</small></div>
+        <div><dt>Peak cold undershoot</dt><dd id="metric-undershoot">—</dd><small>Lowest completed 30-second mean.</small></div>
+        <div><dt>Raw temperature ripple</dt><dd id="metric-ripple">—</dd><small>Peak to peak over the most recent 3 minutes.</small></div>
+      </dl>
+    </section>
+
+    <section class="panel table-panel">
+      <div class="panel-heading">
+        <h2>Recent CSV readings</h2>
+        <span id="log-name" class="run-name"></span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Time</th><th scope="col">Phase</th><th scope="col">Temperature (°C)</th><th scope="col">Target (°C)</th><th scope="col">Duty (%)</th><th scope="col">Fan output</th></tr></thead>
+          <tbody id="samples"><tr><td colspan="6">Waiting for readings</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <details class="panel" id="frequency-panel">
+      <summary>Modeled Bode plot <span>· Closed-loop tracking Y/R</span></summary>
+      <p class="model-detail" id="tracking-detail"></p>
+      <div class="panel-heading"><h2>Magnitude <small>dB</small></h2></div>
+      <canvas class="bode-chart" id="magnitude-chart" role="img" aria-label="Modeled closed-loop tracking magnitude versus frequency"></canvas>
+      <div class="panel-heading"><h2>Phase <small>degrees</small></h2></div>
+      <canvas class="bode-chart" id="phase-chart" role="img" aria-label="Modeled closed-loop tracking phase versus frequency"></canvas>
+      <p class="axis-caption">Angular frequency (rad/s, log scale)</p>
+    </details>
+  </main>
+</body>
+</html>

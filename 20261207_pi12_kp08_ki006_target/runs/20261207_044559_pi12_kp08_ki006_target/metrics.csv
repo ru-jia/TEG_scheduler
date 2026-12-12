@@ -1,0 +1,7 @@
+metric,value
+complete_windows,0
+fan_off_mean_C,41.728
+time_to_90pct_s,
+response_10_to_90_s,
+windows_at_0pct,0
+windows_at_100pct,1

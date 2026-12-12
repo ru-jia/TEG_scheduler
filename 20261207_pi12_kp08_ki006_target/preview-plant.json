@@ -1,0 +1,13 @@
+{
+  "operating_temperature_C": 32,
+  "sample_seconds": 30,
+  "pole": 0.7384041100511406,
+  "b1": -0.02043120104470572,
+  "b0": -0.024454053150625862,
+  "poster_gain_C_per_duty_point": 0.2,
+  "switched": {
+    "fan_on_time_constant_s": 43.76665932438202,
+    "full_fan_drop_C": 13.968477441551563,
+    "fan_off_time_constant_s": 234.0403716290245
+  }
+}

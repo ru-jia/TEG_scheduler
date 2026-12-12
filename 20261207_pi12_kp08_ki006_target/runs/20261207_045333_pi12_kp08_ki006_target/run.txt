@@ -1,0 +1,16 @@
+Profile: pi12_kp08_ki006_target
+Kp: 8
+Ki: 0.06
+Kd: 0
+Setpoint °C: 32.0
+Window s: 30
+Bias %: 25
+Run s: 720
+Fan-off reference °C: 41.914
+Start rule: operator approved the current stable one-minute baseline
+Initial fan-off mean °C: 40.92967213114754
+Capture: 20261207_045333
+End reason: completed
+Recorder SHA-256: fdf18e65ca55bd81f8523142dafa3741807ca8cbd77ae711229fd356d47db772
+Archived firmware: /Users/rujia/Library/CloudStorage/OneDrive-HarvardUniversity/07_26fall/Research/TEG/outputs/fan_firmware_history/20261207_pi12_kp08_ki006_target/firmware/pi12_kp08_ki006_target/TEG_Fan_Receiver.ino.bin
+Archived firmware SHA-256: 360af6a85ea54d4b152c866268951426130e53cf78c44524525171e72fd56128

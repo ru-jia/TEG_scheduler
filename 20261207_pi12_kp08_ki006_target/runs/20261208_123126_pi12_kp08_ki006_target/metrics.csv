@@ -1,0 +1,12 @@
+metric,value
+complete_windows,24
+fan_off_mean_C,40.821
+time_to_90pct_s,60.274
+response_10_to_90_s,30.068
+peak_cold_overshoot_C,1.357
+settled_s,180.311
+final_3min_signed_error_C,-0.001
+final_3min_raw_ripple_C,1.270
+settled_followup_s,539.689
+windows_at_0pct,0
+windows_at_100pct,0

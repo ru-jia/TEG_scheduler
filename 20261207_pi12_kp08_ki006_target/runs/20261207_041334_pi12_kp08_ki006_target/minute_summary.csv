@@ -1,0 +1,5 @@
+minute_after_start,samples,mean_temperature_C,minimum_C,maximum_C,mean_error_C,mean_command_pct
+1,60,37.247,31.72,48.18,7.247,100.000
+2,60,31.263,30.50,32.42,1.263,50.764
+3,60,31.660,30.79,32.59,1.660,49.905
+4,14,31.504,30.93,32.26,1.504,55.045
