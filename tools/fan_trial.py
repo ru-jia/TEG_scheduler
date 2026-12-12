@@ -4,6 +4,7 @@ import argparse
 from collections import deque
 import csv
 from datetime import datetime
+import hashlib
 import math
 from pathlib import Path
 import shutil
@@ -14,6 +15,14 @@ import time
 PROFILES = {"p_kp08": (8, 0.0)}
 P_SWEEP = ("p12_kp02", "p12_kp04", "p12_kp08")
 PROFILES.update({name: (gain, 0.0) for name, gain in zip(P_SWEEP, (2, 4, 8))})
+TERMINAL_TARGET_PROFILE = "pi12_kp08_ki006_target"
+PI_12_MINUTE_PROFILES = {
+    "pi12_kp08_ki002": (8, 0.02),
+    "pi12_kp08_ki006": (8, 0.06),
+    TERMINAL_TARGET_PROFILE: (8, 0.06),
+}
+PROFILES.update(PI_12_MINUTE_PROFILES)
+TWELVE_MINUTE_PROFILES = (*P_SWEEP, *PI_12_MINUTE_PROFILES)
 SWEEP_RUN_SECONDS = 720
 PROFILES.update({
     f"pi_kp{kp:02d}_ki{round(ki * 100):03d}": (kp, ki)
@@ -34,7 +43,7 @@ def build(args):
     for name in args.profiles or PROFILES:
         kp, ki = PROFILES[name]
         sweep_config = (f"#define FAN_RUN_MS {SWEEP_RUN_SECONDS * 1000}\n"
-                        "#define FAN_HOST_KEEPALIVE_MS 6000\n") if name in P_SWEEP else ""
+                        "#define FAN_HOST_KEEPALIVE_MS 6000\n") if name in TWELVE_MINUTE_PROFILES else ""
         (sketch / "FanTrialConfig.h").write_text(
             f'#define FAN_TRIAL "{name}"\n#define FAN_KP {kp}.0\n#define FAN_KI {ki}\n'
             + sweep_config
@@ -54,6 +63,26 @@ def sample(line):
         return float(fields[0]), float(fields[9]), int(fields[14])
     except ValueError:
         return None
+
+
+def read_serial_line(port, pending):
+    chunk = port.readline()
+    pending.extend(chunk)
+    if not chunk.endswith(b"\n"):
+        return ""
+    line = pending.decode(errors="replace").strip()
+    pending.clear()
+    return line
+
+
+def stable_minute_mean(baseline, now):
+    earlier = [temp for at, temp in baseline if 30 <= now - at < 60]
+    recent = [temp for at, temp in baseline if 0 <= now - at < 30]
+    if min(len(earlier), len(recent)) < 26:
+        return None
+    if abs(statistics.mean(recent) - statistics.mean(earlier)) > 0.2 + 1e-9:
+        return None
+    return statistics.mean(earlier + recent)
 
 
 def write_minutes(path, data, target):
@@ -141,20 +170,36 @@ def capture(args):
     import serial
     from record_baseline import BASELINE_TOLERANCE_C, complete_window_means
 
+    firmware_bin = getattr(args, "firmware_bin", None)
+    firmware_digest = hashlib.sha256(firmware_bin.read_bytes()).hexdigest() if firmware_bin else None
+    recorder_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     stamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
     folder = args.output / f"{stamp}_{args.profile}"
     folder.mkdir(parents=True, exist_ok=False)
     print(f"CAPTURE {folder}", flush=True)
     minute_data = {}
-    target = 32.0
+    requested_target = getattr(args, "target_c", None)
+    target = float(f"{requested_target:.2f}") if requested_target is not None else 32.0
     reason = "capture_interrupted"
     start = None
     initial = None
-    sweep = args.profile in P_SWEEP
+    sweep = args.profile in TWELVE_MINUTE_PROFILES
+    read_before_write = args.profile in PI_12_MINUTE_PROFILES
     run_seconds = SWEEP_RUN_SECONDS if sweep else 480
     accept_current_start = getattr(args, "accept_current_start", False)
+    stable_current_start = getattr(args, "stable_current_start", False)
+    start_rule = "standard baseline gate"
+    if stable_current_start:
+        start_rule = "operator approved the current stable one-minute baseline"
+    elif accept_current_start:
+        start_rule = "operator accepted current 30-second baseline"
+    esp_port = serial.Serial(baudrate=115200, timeout=0.2, write_timeout=1)
+    if read_before_write:
+        esp_port.dtr = False
+        esp_port.rts = False
+    esp_port.port = args.esp
     with (
-        serial.Serial(args.esp, 115200, timeout=0.2, write_timeout=1) as esp,
+        esp_port as esp,
         serial.Serial(args.nrf, 115200, timeout=0.2) as nrf,
         (folder / "trace.csv").open("x", newline="") as trace,
         (folder / "controller.csv").open("x", newline="") as controller,
@@ -172,16 +217,24 @@ def capture(args):
         baseline = deque()
         previous_uptime = None
         last_valid_nrf = None
+        esp_fragment = bytearray()
+        nrf_fragment = bytearray()
+        event_fields = {"CONFIG": 9, "TEMP": 4, "START": 3, "FAN": 3,
+                        "WINDOW": 10, "END": 3, "REJECT": 2}
 
         def read_esp():
             nonlocal config, latest_ble, reason, start
-            line = esp.readline().decode(errors="replace").strip()
+            line = read_serial_line(esp, esp_fragment)
             if not line:
                 return
             at = time.monotonic()
             raw.write(f"{datetime.now().astimezone().isoformat(timespec='milliseconds')} {line}\n")
             raw.flush()
             fields = line.split(",")
+            field_count = event_fields.get(fields[0])
+            if field_count is not None and len(fields) != field_count:
+                print(f"Ignored malformed ESP32 event: {line!r}", flush=True)
+                return
             if fields[0] == "CONFIG":
                 config = fields[1:]
             elif fields[0] == "TEMP":
@@ -190,9 +243,15 @@ def capture(args):
                 start = at
                 print(line, flush=True)
             elif fields[0] == "FAN":
-                state["fan"] = int(fields[2])
-            elif fields[0] == "WINDOW":
-                state["window"], state["command"] = int(fields[2]), float(fields[7])
+                if fields[2] in ("0", "1"):
+                    state["fan"] = int(fields[2])
+            elif fields[0] == "WINDOW" and start is not None:
+                try:
+                    number, command = int(fields[2]), float(fields[7])
+                except ValueError:
+                    print(f"Ignored malformed ESP32 window: {line!r}", flush=True)
+                    return
+                state["window"], state["command"] = number, command
                 events.writerow([f"{at-start:.3f}", *fields[1:]])
                 controller.flush()
                 print(line, flush=True)
@@ -202,7 +261,7 @@ def capture(args):
 
         def read_nrf(phase):
             nonlocal previous_uptime, last_valid_nrf
-            line = nrf.readline().decode(errors="replace").strip()
+            line = read_serial_line(nrf, nrf_fragment)
             reading = sample(line)
             if reading is None:
                 return
@@ -232,12 +291,23 @@ def capture(args):
                     commands.append(state["command"])
 
         try:
-            esp.write(b"S?")
+            if read_before_write:
+                # Wait for application traffic before writing to the native USB port.
+                limit = time.monotonic() + 20
+                while latest_ble is None and time.monotonic() < limit:
+                    read_esp()
+                if latest_ble is None:
+                    reason = "no_esp_ble_telemetry"
+                    raise RuntimeError("ESP32 sent no BLE temperature before the configuration query")
+            if args.profile == TERMINAL_TARGET_PROFILE:
+                esp.write(f"ST {target:.2f}\n".encode("ascii"))
+            else:
+                esp.write(b"S?")
             limit = time.monotonic() + 20
             while config is None and time.monotonic() < limit:
                 read_esp()
             if config != [args.profile, *(f"{v:.3f}" for v in PROFILES[args.profile]), "0",
-                          "32.00", "25.0", "30000", str(run_seconds * 1000)]:
+                          f"{target:.2f}", "25.0", "30000", str(run_seconds * 1000)]:
                 raise RuntimeError(f"ESP32 profile verification failed: {config!r}")
             print(f"CONFIG {' '.join(config)}", flush=True)
             nrf.reset_input_buffer()
@@ -259,6 +329,14 @@ def capture(args):
                         latest = baseline[-1][1] if baseline else float("nan")
                         print(f"BASELINE waiting: latest {latest:.2f} C, windows {windows}", flush=True)
                         next_report += 60
+                    if stable_current_start:
+                        if now - baseline_started >= 60 and latest_ble and now - latest_ble < 8:
+                            candidate = stable_minute_mean(baseline, now)
+                            if candidate is not None and candidate > target:
+                                initial = candidate
+                                print(f"BASELINE stable at {initial:.2f} C, last 60 seconds", flush=True)
+                                break
+                        continue
                     if accept_current_start and now - baseline_started >= 30 and latest_ble and now - latest_ble < 8:
                         samples = [temp for at, temp in baseline if now - at < 30]
                         if len(samples) >= 26:
@@ -319,7 +397,8 @@ def capture(args):
             raise
         finally:
             try:
-                esp.write(b"S")
+                if not read_before_write or latest_ble is not None:
+                    esp.write(b"S")
             except serial.SerialException:
                 pass  # The firmware stops on its own timeout or loss of temperature.
             trace.flush()
@@ -331,9 +410,13 @@ def capture(args):
                 metadata.write(f"Profile: {args.profile}\nKp: {kp}\nKi: {ki}\nKd: 0\n"
                                f"Setpoint °C: {target}\nWindow s: 30\nBias %: 25\nRun s: {run_seconds}\n"
                                f"Fan-off reference °C: {args.baseline_c if sweep else 'legacy stability gate'}\n"
-                               f"Start rule: {'operator accepted current 30-second baseline' if accept_current_start else 'standard baseline gate'}\n"
+                               f"Start rule: {start_rule}\n"
                                f"Initial fan-off mean °C: {initial}\n"
                                f"Capture: {stamp}\nEnd reason: {reason}\n")
+                metadata.write(f"Recorder SHA-256: {recorder_digest}\n")
+                if firmware_bin:
+                    metadata.write(f"Archived firmware: {firmware_bin.resolve()}\n"
+                                   f"Archived firmware SHA-256: {firmware_digest}\n")
     if reason != "completed":
         raise SystemExit(f"Run ended early: {reason}. Partial records are in {folder}.")
 
@@ -352,8 +435,13 @@ def main():
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--baseline-timeout", type=float, default=480)
     run.add_argument("--baseline-c", type=float, default=41.1)
-    run.add_argument("--accept-current-start", action="store_true",
-                     help="Use a measured 30-second baseline for an operator-approved P profile exception")
+    run.add_argument("--target-c", type=float, help="Temperature setpoint in Celsius for the terminal-target profile")
+    run.add_argument("--firmware-bin", type=Path, help="Record the archived application binary and its SHA-256")
+    start_rules = run.add_mutually_exclusive_group()
+    start_rules.add_argument("--accept-current-start", action="store_true",
+                             help="Use a measured 30-second baseline for an operator-approved exception")
+    start_rules.add_argument("--stable-current-start", action="store_true",
+                             help="Use the stable current one-minute baseline for an operator-approved exception")
     sweep = sub.add_parser("sweep", help="Flash and run each authorized 12-minute P profile")
     sweep.add_argument("--esp", required=True)
     sweep.add_argument("--nrf", required=True)
@@ -365,8 +453,14 @@ def main():
     args = parser.parse_args()
     if args.action != "build" and not math.isfinite(args.baseline_c):
         parser.error("--baseline-c must be finite")
-    if args.action == "run" and args.accept_current_start and args.profile not in P_SWEEP:
-        parser.error("--accept-current-start is only supported by the 12-minute P profiles")
+    if args.action == "run" and (args.accept_current_start or args.stable_current_start):
+        if args.profile not in TWELVE_MINUTE_PROFILES:
+            parser.error("Current-baseline start rules are only supported by 12-minute profiles")
+    if args.action == "run" and args.target_c is not None:
+        if args.profile != TERMINAL_TARGET_PROFILE:
+            parser.error("--target-c requires the terminal-target firmware profile")
+        if not -40 <= args.target_c <= 125:
+            parser.error("--target-c must be a finite temperature between -40 and 125 °C")
     if args.action == "build":
         unknown = set(args.profiles) - PROFILES.keys()
         if unknown:

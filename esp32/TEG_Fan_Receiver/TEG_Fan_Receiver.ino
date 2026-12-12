@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <BLE.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <freertos/FreeRTOS.h>
@@ -31,7 +32,7 @@ const BLEUUID serviceUuid("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
 const BLEUUID txUuid("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
 constexpr char deviceName[] = "TEG_XIAO";
 constexpr int fanPin = 4;  // D2 on XIAO ESP32C3.
-constexpr double setpointC = 32.0;
+constexpr double defaultSetpointC = 32.0;
 constexpr double biasPct = 25.0;
 constexpr double kp = FAN_KP;
 constexpr double ki = FAN_KI;
@@ -52,6 +53,7 @@ bool haveFreshTemperature = false;
 uint32_t lastTemperatureAt = 0;
 double lastTemperatureC = 0.0;
 bool running = false;
+double setpointC = defaultSetpointC;
 bool fanOn = false;
 uint32_t runStartedAt = 0;
 uint32_t lastHostCommandAt = 0;
@@ -136,15 +138,65 @@ void serviceFan(uint32_t now) {
   setFan(elapsed < fanOnMs, now);
 }
 
+void printConfig() {
+  Serial.printf("CONFIG,%s,%.3f,%.3f,0,%.2f,%.1f,%lu,%lu\n",
+                FAN_TRIAL, kp, ki, setpointC, biasPct,
+                static_cast<unsigned long>(windowMs), static_cast<unsigned long>(runMs));
+}
+
+void setTarget(const char* text) {
+  if (running) {
+    Serial.println("TARGET_REJECT,trial_running");
+    return;
+  }
+  char* end = nullptr;
+  const double candidate = std::strtod(text, &end);
+  if (end == text || !std::isfinite(candidate) || candidate < -40.0 || candidate > 125.0) {
+    Serial.println("TARGET_REJECT,invalid_temperature");
+    return;
+  }
+  while (std::isspace(static_cast<unsigned char>(*end))) {
+    ++end;
+  }
+  if (*end != '\0') {
+    Serial.println("TARGET_REJECT,invalid_temperature");
+    return;
+  }
+  setpointC = std::round(candidate * 100.0) / 100.0;
+  printConfig();
+}
+
 void serviceSerial(uint32_t now) {
+  static char targetText[24];
+  static size_t targetLength = 0;
+  static bool readingTarget = false;
+  static bool targetOverflow = false;
+
   while (Serial.available()) {
     const int command = Serial.read();
-    if (command == '?') {
-      Serial.printf("CONFIG,%s,%.3f,%.3f,0,%.2f,%.1f,%lu,%lu\n",
-                    FAN_TRIAL, kp, ki, setpointC, biasPct,
-                    static_cast<unsigned long>(windowMs), static_cast<unsigned long>(runMs));
-    } else if (command == 'S') {
+    if (command == 'S') {
+      readingTarget = false;
       finishRun("operator_stop", now);
+    } else if (readingTarget) {
+      if (command == '\r' || command == '\n') {
+        if (targetOverflow) {
+          Serial.println("TARGET_REJECT,invalid_temperature");
+        } else {
+          targetText[targetLength] = '\0';
+          setTarget(targetText);
+        }
+        readingTarget = false;
+      } else if (command <= 0 || targetLength == sizeof(targetText) - 1) {
+        targetOverflow = true;
+      } else if (!targetOverflow) {
+        targetText[targetLength++] = static_cast<char>(command);
+      }
+    } else if (command == 'T') {
+      targetLength = 0;
+      targetOverflow = false;
+      readingTarget = true;
+    } else if (command == '?') {
+      printConfig();
     } else if (command == 'K' && running) {
       lastHostCommandAt = now;
     } else if (command == 'F' && !running) {
@@ -239,7 +291,7 @@ void setup() {
   pinMode(fanPin, OUTPUT);
   digitalWrite(fanPin, LOW);
   Serial.begin(115200);
-  Serial.println("# Full-speed fan trials start on serial F; S stops the run.");
+  Serial.println("# T <degrees C> sets the idle target; F starts a fan trial; S stops it.");
 
   rows = xQueueCreate(6, sizeof(CsvRow));
   if (!rows || !BLE.begin("TEG_Fan")) {
