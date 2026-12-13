@@ -42,6 +42,13 @@
       <p><strong>Signal chain:</strong> SHT40 → XIAO nRF52840 (BLE, 1 sample/s) → XIAO ESP32-C3 (PI control, every 30 s) → MOSFET → fan</p>
       <p><strong>Duty cycle:</strong> the share of each 30 s window the fan is on. 25% means 7.5 s on and 22.5 s off.</p>
 
+      <figure>
+        <a href="images/bench_diagram.png" target="_blank">
+          <img src="images/bench_diagram.png" alt="Wiring diagram. Board 1, the sensor node: an SHT40 wired over I2C to a XIAO nRF52840 powered by USB. Board 2, the actuator node: a XIAO ESP32-C3 whose PWM pin drives an Adafruit 5648 MOSFET driver with a 10 kΩ pull-down, switching a 5 V fan from a regulated 5 V supply. The two boards communicate over BLE.">
+        </a>
+        <figcaption>Bench wiring. The sensor node (left) sends temperature over BLE to the actuator node (right), which switches the fan through a MOSFET driver. Click to enlarge.</figcaption>
+      </figure>
+
       <table>
         <thead>
           <tr><th>Component</th><th>Hardware</th><th>Role</th></tr>
@@ -80,6 +87,11 @@
         <li>The model reproduces five real runs within 0.3–0.6 °C.</li>
       </ul>
 
+      <figure class="narrow">
+        <img src="images/model_check.png" alt="Measured temperature for the PI controller with Ki = 0.06 on December 7 overlaid on the model plus firmware-logic simulation. Both fall from about 43 °C to 32 °C within two minutes and then oscillate around 32 °C together; RMS error 0.44 °C.">
+        <figcaption>Model check: the measured Dec 7 run with K<sub>i</sub> = 0.06 (solid, physical experiment) against the model plus firmware logic (dashed, simulation). RMS error 0.44 °C.</figcaption>
+      </figure>
+
       <h3>Controller</h3>
       <p class="equation">u = 25% + K<sub>p</sub>·e + K<sub>i</sub>∫e dt, &nbsp; e = T − T<sub>ref</sub></p>
 
@@ -89,6 +101,17 @@
         <li>✓ Settles within ±0.3 °C in under 8 minutes.</li>
         <li>✓ Phase margin ≥ 45° and gain margin ≥ 6 dB, so the loop stays stable if the plant changes.</li>
       </ul>
+
+      <div class="figure-pair">
+        <figure>
+          <a href="images/bode.png" target="_blank"><img src="images/bode.png" alt="Open-loop Bode plot of L = C·G for P with Kp = 8 (phase margin 106°, gain margin 12.8 dB), PI with Kp = 8, Ki = 0.02 (92°, 12.3 dB), and PI with Kp = 8, Ki = 0.06 (70°, 11.2 dB), with shaded bands for fit uncertainty."></a>
+          <figcaption>Open-loop Bode plot of L = C·G (modeled). Dots mark crossover; bands show fit uncertainty.</figcaption>
+        </figure>
+        <figure>
+          <a href="images/nyquist.png" target="_blank"><img src="images/nyquist.png" alt="Nyquist plot of L for the same three controllers. None of the curves encircles the −1 point."></a>
+          <figcaption>Nyquist plot of L (modeled). No curve encircles −1, so all three loops are stable.</figcaption>
+        </figure>
+      </div>
     </section>
 
     <section>
@@ -99,6 +122,13 @@
         lowest measured mean absolute error. It settled within ±0.3 °C in 120.3 s and averaged
         −0.14 °C signed error.
       </p>
+
+      <figure>
+        <a href="images/time_response.png" target="_blank">
+          <img src="images/time_response.png" alt="Three panels of 30-second mean sensor temperature over 12 minutes. (a) P control with Kp = 2, 4, 8 settles above 32 °C with final errors +0.87, +0.59, +0.37 °C. (b) PI control: Ki = 0.06 settles at 32 °C within about 2 minutes with −0.08 °C final error, closer than Ki = 0.02. (c) Measured P Kp = 8 run against the model plus firmware logic.">
+        </a>
+        <figcaption>Measured bench runs, 30 s window means. (a) P control: the offset shrinks as K<sub>p</sub> grows but never reaches zero. (b) PI removes the offset; K<sub>i</sub> = 0.06 settles in about 2 minutes (dotted line: model prediction). (c) The measured P K<sub>p</sub> = 8 run against the model. Click to enlarge.</figcaption>
+      </figure>
 
       <table>
         <thead>

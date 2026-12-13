@@ -92,6 +92,15 @@ figure img, figure video {
 figure img { background: #f4f6f8; }
 figcaption { font-size: 0.85rem; color: #666; margin-top: 0.4rem; }
 
+figure.narrow { max-width: 520px; margin-left: auto; margin-right: auto; }
+.figure-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.figure-pair figure { margin: 0.5rem 0; }
+
 .video-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
