@@ -80,6 +80,28 @@ tr.highlight td { background: #e8f5e9; font-weight: 600; }
 
 .note { font-size: 0.85rem; color: #666; }
 
+figure { margin: 1rem 0; }
+figure img, figure video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #000;
+}
+figure img { background: #f4f6f8; }
+figcaption { font-size: 0.85rem; color: #666; margin-top: 0.4rem; }
+
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+}
+.video-grid figure { margin: 0; }
+
+.downloads { padding-left: 1.2rem; }
+.downloads li { margin-bottom: 0.3rem; }
+
 footer {
   text-align: center;
   color: #666;
