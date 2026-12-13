@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Closed-Loop Temperature Control with a Variable-Duty Fan</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="hero">
+    <h1>Closed-Loop Temperature Control with a Variable-Duty Fan</h1>
+    <p class="authors">Ru Jia, Nina Lin, Lena Xie</p>
+    <p class="course">ECE 155 · Team 7</p>
+    <div class="buttons">
+      <a class="btn primary" href="report.pdf" target="_blank">Read the Final Report (PDF)</a>
+      <a class="btn" href="poster.pdf" target="_blank">View the Poster</a>
+    </div>
+  </header>
+
+  <main>
+
+    <section>
+      <h2>Introduction</h2>
+      <p>
+        Comfort in a classroom, office, or home depends on the temperature right around a
+        person, not the room average. We built a small closed-loop system that holds the
+        temperature at one spot at a user-set target by changing how long a fan runs. A
+        proportional–integral (PI) controller, designed from a model identified from measured
+        data, drives the error to near zero, settles in about 2 minutes, and leaves margin for
+        unknown variations.
+      </p>
+    </section>
+
+    <section>
+      <h2>System</h2>
+      <p>
+        A hot plate (about 51 °C) heats an SHT40 sensor taped to it. A 5 V fan beside the
+        sensor cools it. With the fan off, the sensor settles near 43 °C. With the fan always
+        on, it settles near 27 °C.
+      </p>
+      <p><strong>Signal chain:</strong> SHT40 → XIAO nRF52840 (BLE, 1 sample/s) → XIAO ESP32-C3 (PI control, every 30 s) → MOSFET → fan</p>
+      <p><strong>Duty cycle:</strong> the share of each 30 s window the fan is on. 25% means 7.5 s on and 22.5 s off.</p>
+
+      <table>
+        <thead>
+          <tr><th>Component</th><th>Hardware</th><th>Role</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Sensor</td><td>SHT40</td><td>Temperature at the target spot, 1 Hz</td></tr>
+          <tr><td>Sensor node</td><td>XIAO nRF52840</td><td>Reads the SHT40, sends readings over BLE</td></tr>
+          <tr><td>Controller</td><td>XIAO ESP32-C3</td><td>Averages each 30 s window, computes the PI duty</td></tr>
+          <tr><td>Actuator</td><td>MOSFET + 5 V fan</td><td>On for duty % × 30 s, off for the rest of the window</td></tr>
+          <tr><td>Plant</td><td>Sensor on the hot plate</td><td>Input: fan duty (%). Output: temperature (°C)</td></tr>
+          <tr><td>Disturbances</td><td>Room air, hot-plate drift</td><td>Shift the fan-off temperature between runs</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Control Design</h2>
+      <p>The controller was designed in five steps, each building on the data from the one before:</p>
+      <ol>
+        <li><strong>Find the hardware limits.</strong> Fan off ≈ 43 °C, fan always on ≈ 27 °C. Target T<sub>ref</sub> = 32 °C lies inside that range.</li>
+        <li><strong>Open-loop step tests</strong> at 20, 25, and 30% duty. About 25% holds 32 °C, so 25% becomes the controller's bias.</li>
+        <li><strong>Sweep K<sub>p</sub></strong> (2, 4, 8) with P control. K<sub>p</sub> = 8 is fastest, but every K<sub>p</sub> leaves a steady error, so an integral term is needed.</li>
+        <li><strong>Identify the plant</strong> as a black box from every logged pair of fan duty and temperature, open-loop and closed-loop.</li>
+        <li><strong>Design the PI controller</strong> with the model. Sweep K<sub>i</sub> and check phase and gain margins. Then bench-test the chosen controller (K<sub>p</sub> = 8, K<sub>i</sub> = 0.06) from different starting conditions.</li>
+      </ol>
+
+      <h3>Plant model</h3>
+      <p>
+        The fan-cooled sensor follows Newton's law of cooling. Linearized near 32 °C, with the
+        30 s windows treated as a delay:
+      </p>
+      <p class="equation">G(s) = T(s) / U(s) = −0.2 / (99s + 1) · e<sup>−30s</sup></p>
+      <ul>
+        <li><strong>K = 0.2 °C per % duty:</strong> how far the settled temperature moves per % of fan duty.</li>
+        <li><strong>τ = 99 s:</strong> the time to cover 63% of a change.</li>
+        <li>The model reproduces five real runs within 0.3–0.6 °C.</li>
+      </ul>
+
+      <h3>Controller</h3>
+      <p class="equation">u = 25% + K<sub>p</sub>·e + K<sub>i</sub>∫e dt, &nbsp; e = T − T<sub>ref</sub></p>
+
+      <h3>Control goals</h3>
+      <ul>
+        <li>✓ Zero steady-state error, so any user-set target is held.</li>
+        <li>✓ Settles within ±0.3 °C in under 8 minutes.</li>
+        <li>✓ Phase margin ≥ 45° and gain margin ≥ 6 dB, so the loop stays stable if the plant changes.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Results</h2>
+      <p>
+        P-only control left a warm offset. Raising K<sub>p</sub> from 2 to 8 reduced the mean
+        error from +1.11 °C to +0.49 °C. The PI controller with K<sub>i</sub> = 0.06 had the
+        lowest measured mean absolute error. It settled within ±0.3 °C in 120.3 s and averaged
+        −0.14 °C signed error.
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Controller</th><th>Start (°C)</th><th>Time to 90% (s)</th>
+            <th>Settling ±0.3 °C (s)</th><th>Mean error (°C)</th><th>PM</th><th>GM</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>K<sub>p</sub> = 2</td><td>41.85</td><td>281.6</td><td>N/A</td><td>+1.11</td><td>N/A</td><td>24.9 dB</td></tr>
+          <tr><td>K<sub>p</sub> = 4</td><td>41.90</td><td>129.6</td><td>N/A</td><td>+0.73</td><td>N/A</td><td>18.8 dB</td></tr>
+          <tr><td>K<sub>p</sub> = 8</td><td>41.91</td><td>42.9</td><td>480.5</td><td>+0.49</td><td>106.5°</td><td>12.8 dB</td></tr>
+          <tr><td>K<sub>p</sub> = 8, K<sub>i</sub> = 0.02</td><td>38.36</td><td>41.0</td><td>420.6</td><td>−0.27</td><td>92.3°</td><td>12.3 dB</td></tr>
+          <tr class="highlight"><td>K<sub>p</sub> = 8, K<sub>i</sub> = 0.06</td><td>42.86</td><td>40.9</td><td>120.3</td><td>−0.14</td><td>70.1°</td><td>11.2 dB</td></tr>
+        </tbody>
+      </table>
+      <p class="note">PM = phase margin, GM = gain margin. The chosen controller is K<sub>i</sub> = 0.06.</p>
+    </section>
+
+    <section>
+      <h2>Conclusion</h2>
+      <ul>
+        <li>P-only control left a warm offset. Raising K<sub>p</sub> from 2 to 8 reduced the mean error from +1.11 °C to +0.49 °C.</li>
+        <li>PI control with K<sub>i</sub> = 0.06 had the lowest measured mean absolute error. It settled within ±0.3 °C in 120.3 s, with a modeled phase margin of 70.1° and gain margin of 11.2 dB.</li>
+      </ul>
+      <h3>Limitations</h3>
+      <ul>
+        <li>The plant model was linearized near 32 °C. Settling time and stability margins may change at other setpoints or heat loads.</li>
+        <li>The black-box model does not have enough data to fully reflect reality, which leaves a slight steady-state error.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Next Steps</h2>
+      <ul>
+        <li>Test set points across 30–39 °C.</li>
+        <li>Integrate the loop into the TEG body–room sensing project.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Acknowledgments</h2>
+      <p>
+        The authors thank Na Li and Heng Yang for helpful feedback on earlier drafts and for
+        advice on the statistical analysis. The authors received no specific grant from any
+        funding agency in the public, commercial, or not-for-profit sectors.
+      </p>
+    </section>
+
+  </main>
+
+  <footer>
+    <p>ECE 155 · Team 7 · Ru Jia, Nina Lin, Lena Xie</p>
+  </footer>
+
+</body>
+</html>
